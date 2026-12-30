@@ -10,7 +10,7 @@ Bring your own AI: ChatGPT, Gemini, OpenAI, OpenRouter, a local model and more.
 [![MIT license](https://img.shields.io/badge/license-MIT-475569?style=flat-square)](LICENSE)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0e7490?style=flat-square)](#install)
 [![Electron](https://img.shields.io/badge/Electron-45-47848f?style=flat-square)](https://www.electronjs.org/)
-[![Version](https://img.shields.io/badge/version-0.9.3-5365bc?style=flat-square)](package.json)
+[![Version](https://img.shields.io/badge/version-0.9.4-5365bc?style=flat-square)](package.json)
 
 </div>
 

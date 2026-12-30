@@ -57,6 +57,13 @@ function desktop(platform, reviewMode) {
       },
     },
     "node:timers/promises": { setTimeout: async () => {} },
+    // Stands in for the AI client. Keeps the tools main.js hands it.
+    "./local-vision": class {
+      constructor(key, tools) {
+        state.tools = tools;
+      }
+      close() {}
+    },
   };
   const filename = require.resolve("../app/main");
   const load = createRequire(filename);
@@ -84,6 +91,15 @@ function desktop(platform, reviewMode) {
         cancel,
         stop: () => ipcMain.emit("stop", { sender: bar.webContents }),
         observe: (frame) => guard.observe(frame),
+        // The act tool every AI client calls, as a voice or chat command sends it.
+        modelAct(steps) {
+          if (!state.tools) {
+            config.provider = "ollama";
+            connect(true);
+          }
+          return state.tools.act(steps);
+        },
+        unconfirmed: () => attempts.unknown,
         actWithMovingScreen(steps) {
           guard.read = async () => String(state.frame++);
           return act(steps);
@@ -599,4 +615,74 @@ test("logical rounding is accepted only when the native wheel position is exact"
     assert.equal(wheels, moved ? 0 : 1);
     assert.equal(native.x, moved ? 301 : 500);
   }
+});
+
+// A command such as "open File, then Save As, then type the name" used to
+// stop after the first click whenever its menu drew away from the pointer.
+test("an ordinary click with no change nearby does not stop the rest of the command", async () => {
+  const desk = desktop("win32", "never");
+  let clicks = 0;
+  // The click lands but nothing near it changes.
+  desk.driver.click = () => clicks++;
+  desk.driver.move = ({ x, y }) => Object.assign(desk, { x, y });
+  // Typed text shows up on screen.
+  desk.driver.type = (text) => {
+    desk.keys.push([desk.focus, text]);
+    desk.frame++;
+  };
+  await desk.observe(String(desk.frame));
+  const menu = { ...click, target: "File menu" };
+  assert.match(await desk.modelAct([menu]), /No visible change near the click/);
+  assert.equal(desk.unconfirmed(), false);
+  // The guard still refuses the exact click that showed nothing.
+  await desk.observe(String(desk.frame));
+  assert.match(await desk.modelAct([{ ...menu }]), /already tried/);
+  assert.equal(clicks, 1);
+  assert.equal(desk.unconfirmed(), false);
+  // After a new screenshot the next instructions still run.
+  desk.frame++;
+  await desk.observe(String(desk.frame));
+  const next = { ...click, x: 620, y: 300, target: "Save As" };
+  await desk.modelAct([next]);
+  assert.equal(clicks, 2);
+  await desk.observe(String(desk.frame));
+  await desk.modelAct([{ ...type, text: "report" }]);
+  assert.equal(desk.keys.map(([, text]) => text).join(""), "report");
+  assert(desk.keys.every(([focus]) => focus === "editor"));
+  assert.equal(desk.unconfirmed(), false);
+});
+
+test("an unconfirmed risky step still locks the rest of the request", async () => {
+  for (const step of [
+    { ...click, target: "Send" },
+    { ...click, x: 300, effect: "delete" },
+    { ...type, text: "hello" },
+  ]) {
+    const desk = desktop("win32", "never");
+    desk.driver.click = () => {};
+    desk.driver.move = ({ x, y }) => Object.assign(desk, { x, y });
+    await desk.observe(String(desk.frame));
+    await desk.modelAct([step]);
+    assert.equal(desk.unconfirmed(), true, JSON.stringify(step));
+  }
+});
+
+test("a plain act() call that is not a model batch never locks the request", async () => {
+  const desk = desktop("win32", "never");
+  desk.driver.click = () => {};
+  await desk.observe(String(desk.frame));
+  await desk.act([{ ...click, target: "Send" }]);
+  assert.equal(desk.unconfirmed(), false);
+});
+
+test("the voice tool leaves the request lock to the step loop", () => {
+  const main = readFileSync(require.resolve("../app/main"), "utf8");
+  const tool = main.slice(main.indexOf("    act: async (steps, localOnly) => {"));
+  const body = tool.slice(0, tool.indexOf("      } catch (error) {"));
+  assert.doesNotMatch(body, /attempts\.unknown = true/);
+  assert.match(body, /if \(attempts\.unknown\)/);
+  assert.match(
+    main,
+    /if \(guard\.unverified\) \{[\s\S]{0,600}if \(claimed && token === epoch && !signal\.aborted\)\s+attempts\.unknown = true;\s+break;/,
+  );
 });

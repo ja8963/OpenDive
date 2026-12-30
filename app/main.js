@@ -3271,7 +3271,17 @@ async function execute(steps, localOnly, resolveStep, expectedWindow) {
       await verify();
       changedStreak = 0;
       askNext = false;
-      if (guard.unverified) break;
+      if (guard.unverified) {
+        // Only a step that would do harm twice (typing, send, pay, delete:
+        // whatever claim() recorded) locks the rest of the request. An
+        // ordinary click with no change nearby, such as a menu that opens
+        // elsewhere or a field taking focus, must not end a multi-step
+        // command. The guard still refuses that exact input again and sends
+        // nothing more until the model has seen a new screenshot.
+        if (claimed && token === epoch && !signal.aborted)
+          attempts.unknown = true;
+        break;
+      }
     } catch (error) {
       if (claimed && token === epoch && !signal.aborted)
         attempts.unknown = true;
@@ -3807,19 +3817,9 @@ function connect(voiceSession = false) {
           steps,
           !!localOnly && !steps.some((s) => needsReview(s)),
         );
-        // An MCP tool's own words are data. They can't block later actions.
-        const tool =
-          steps[0]?.action === "mcp" &&
-          String(output).startsWith("MCP result from ");
-        if (
-          token === epoch &&
-          (guard.unverifiedClick ||
-            (guard.unverified &&
-              steps.some((s) => s.action === "type" || s.effect === "send")) ||
-            (!tool &&
-              /do not (?:retry|repeat)|could not be confirmed/i.test(output)))
-        )
-          attempts.unknown = true;
+        // act() itself locks the request when a risky step's outcome is
+        // unknown. Words in the output, or a click that changed nothing
+        // nearby, are not enough to stop the remaining instructions.
         return output;
       } catch (error) {
         // Hands-free: a request the desktop couldn't carry out (an unknown
